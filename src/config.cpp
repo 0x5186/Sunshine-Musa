@@ -867,6 +867,8 @@ namespace config {
     true,  // always send scancodes
     true,  // high resolution scrolling
     true,  // native pen/touch support
+    false,  // experimental Controller Lock (Windows only)
+    1400,  // Controller Lock mouse gain
   };
 
   sunshine_t::updates_t::updates_t():
@@ -2001,6 +2003,9 @@ namespace config {
 
     bool_f(vars, "high_resolution_scrolling", input.high_resolution_scrolling);
     bool_f(vars, "native_pen_touch", input.native_pen_touch);
+    bool_f(vars, "controller_lock", input.controller_lock);
+    int_f(vars, "controller_lock_mouse_gain", input.controller_lock_mouse_gain);
+    input.controller_lock_mouse_gain = std::clamp(input.controller_lock_mouse_gain, 50, 10000);
 
     // Both flags can affect which release gets installed. Keep legacy numeric shorthand out of update decisions.
     const auto update_flag = [](std::string &value) {

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import Checkbox from "../../Checkbox.vue";
+import { parseBooleanSetting } from '../boolean.js'
 import VirtualKeyCodeSelect from '../VirtualKeyCodeSelect.vue'
 import { isValidVirtualKeyCode } from '../virtual_key_codes.js'
 import {
@@ -71,6 +72,7 @@ const props = defineProps({
 
 const config = ref(props.config)
 const keybindingPairs = ref(parseKeybindings(config.value.keybindings))
+const controllerLockEnabled = computed(() => parseBooleanSetting(config.value.controller_lock)?.enabled === true)
 
 const vigembusGamepads = new Set(['auto', 'x360', 'ds4'])
 const vigembusOnly = computed(() => props.platform === 'windows' && config.value.gamepad_driver === 'vigembus')
@@ -208,6 +210,24 @@ watch(
         </div>
       </template>
     </template>
+
+    <!-- Experimental desktop controller mapping -->
+    <div v-if="platform === 'windows' && config.controller === 'enabled' && config.gamepad_driver !== 'none'" class="mb-3">
+      <Checkbox id="controller_lock"
+                locale-prefix="config"
+                v-model="config.controller_lock"
+                default="false">
+      </Checkbox>
+      <div v-if="controllerLockEnabled" class="alert alert-warning mt-2 py-2" role="alert">
+        {{ $t('config.controller_lock_warning') }}
+      </div>
+      <div v-if="controllerLockEnabled" class="mt-2">
+        <label for="controller_lock_mouse_gain" class="form-label">{{ $t('config.controller_lock_mouse_gain') }}</label>
+        <input id="controller_lock_mouse_gain" type="number" class="form-control"
+               min="50" max="10000" step="50" v-model="config.controller_lock_mouse_gain" />
+        <div class="form-text">{{ $t('config.controller_lock_mouse_gain_desc') }}</div>
+      </div>
+    </div>
 
     <!-- Home/Guide Button Emulation Timeout -->
     <div class="mb-3" v-if="config.controller === 'enabled' && config.gamepad_driver !== 'none'">

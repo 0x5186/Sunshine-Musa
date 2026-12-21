@@ -15,6 +15,7 @@ extern "C" {
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <exception>
 #include <functional>
 #include <list>
 #include <memory>
@@ -37,6 +38,9 @@ extern "C" {
 #include "platform/virtualhid_input.h"
 #include "thread_pool.h"
 #include "utility.h"
+#ifdef _WIN32
+  #include "platform/windows/controller_lock.h"
+#endif
 
 // Win32 WHEEL_DELTA constant
 #ifndef WHEEL_DELTA
@@ -197,6 +201,90 @@ namespace input {
   static std::array<std::weak_ptr<input_t>, BUTTON_X2 + 1> mouse_press {};
 
   static platf::input_t platf_input;
+
+#ifdef _WIN32
+  // Only the existing single-threaded input task pool may write gamepad reports.
+  // The hook worker never touches Sunshine's driver objects.
+  struct host_controller_lock_t {
+    controller_lock::capture_t capture;
+    int target {-1};
+    std::size_t generation {};
+    platf::gamepad_state_t remote {};
+    controller_lock::pad_state_t local {};
+
+    void stop(bool restore_remote) {
+      ++generation;
+      const auto old = target;
+      target = -1;
+      capture.stop();
+      local = {};
+      if (restore_remote && old >= 0 && platf_input) {
+        platf::gamepad_update(platf_input, old, remote);
+      }
+      remote = {};
+    }
+
+    void stop_for(int id) {
+      if (target >= 0 && target == id) {
+        stop(false);
+      }
+    }
+
+    void poll(std::size_t token) {
+      if (token != generation || target < 0) {
+        return;
+      }
+      controller_lock::local_input_t snapshot;
+      if (!capture.poll(snapshot) || !task_pool.running()) {
+        stop(true);
+        BOOST_LOG(info) << "Controller Lock released"sv;
+        return;
+      }
+      const auto next = controller_lock::map(snapshot, config::input.controller_lock_mouse_gain);
+      if (next != local) {
+        local = next;
+        platf::gamepad_update(platf_input, target, controller_lock::merge(remote, local));
+      }
+      task_pool.pushDelayed([this, token]() { poll(token); }, 8ms);
+    }
+
+    void start(int id, const platf::gamepad_state_t &state) {
+      if (target >= 0 || !task_pool.running()) {
+        return;
+      }
+      try {
+        if (!capture.start()) {
+          BOOST_LOG(warning) << "Controller Lock could not install desktop hooks; keyboard and mouse unchanged"sv;
+          return;
+        }
+      } catch (const std::exception &error) {
+        capture.stop();
+        BOOST_LOG(warning) << "Controller Lock unavailable: "sv << error.what();
+        return;
+      }
+      target = id;
+      remote = state;
+      local = {};
+      const auto token = ++generation;
+      BOOST_LOG(info) << "Controller Lock active; press Ctrl+Alt+M to unlock"sv;
+      task_pool.pushDelayed([this, token]() { poll(token); }, 8ms);
+    }
+  };
+
+  static host_controller_lock_t host_controller_lock;
+#endif
+
+  // Keep the raw client state separate from the local desktop state.
+  void submit_gamepad_state(int id, const platf::gamepad_state_t &state) {
+#ifdef _WIN32
+    if (id >= 0 && host_controller_lock.target == id) {
+      host_controller_lock.remote = state;
+      platf::gamepad_update(platf_input, id, controller_lock::merge(state, host_controller_lock.local));
+      return;
+    }
+#endif
+    platf::gamepad_update(platf_input, id, state);
+  }
 #ifdef SUNSHINE_TESTS
   /**
    * @brief Recorder that unit tests install in place of the platform keyboard.
@@ -237,6 +325,9 @@ namespace input {
    * @param id Identifier for the controller, session, display, or resource.
    */
   void free_gamepad(platf::input_t &platform_input, int id) {
+#ifdef _WIN32
+    host_controller_lock.stop_for(id);
+#endif
     platf::gamepad_update(platform_input, id, platf::gamepad_state_t {});
     platf::free_gamepad(platform_input, id);
 
@@ -337,6 +428,9 @@ namespace input {
     safe::mail_raw_t::event_t<input::touch_port_t> touch_port_event;  ///< Touch port event.
     platf::feedback_queue_t feedback_queue;  ///< Queue used to deliver controller feedback to the platform backend.
 
+#ifdef _WIN32
+    bool controller_lock_eligible = false;  ///< One activation attempt per connection.
+#endif
     std::size_t active_connections = 0;  ///< Transports sharing this client, guarded by the retained input mutex.
     safe::mail_t active_mail;  ///< Current transport, changed under both the retained input and queue locks.
     std::list<std::vector<uint8_t>> input_queue;  ///< Validated input packets waiting for processing.
@@ -383,6 +477,18 @@ namespace input {
       return std::hash<std::string_view> {}(value);
     }
   };
+
+
+#ifdef _WIN32
+  void maybe_start_controller_lock(input_t &input, int client_index, const gamepad_t &gamepad) {
+    // At most one attempt per connection, on the primary controller. Unlocking
+    // manually will not re-arm on recurring arrival packets.
+    if (client_index == 0 && gamepad.id >= 0 && input.controller_lock_eligible) {
+      input.controller_lock_eligible = false;
+      host_controller_lock.start(gamepad.id, gamepad.gamepad_state);
+    }
+  }
+#endif
 
   using retained_input_map_t = std::unordered_map<
     std::string,
@@ -475,6 +581,11 @@ namespace input {
         free_id(gamepadMask, gamepad.id);
         gamepad.id = -1;
       }
+#ifdef _WIN32
+      else {
+        maybe_start_controller_lock(*input, client_index, gamepad);
+      }
+#endif
     }
   }
 
@@ -1441,6 +1552,9 @@ namespace input {
         return -1;
       }
       BOOST_LOG(info) << "Rebound retained controller feedback after arrival ["sv << client_index << ']';
+#ifdef _WIN32
+      maybe_start_controller_lock(*input, client_index, gamepad);
+#endif
       return gamepad.id;
     }
 
@@ -1455,6 +1569,9 @@ namespace input {
     }
 
     gamepad.id = id;
+#ifdef _WIN32
+    maybe_start_controller_lock(*input, client_index, gamepad);
+#endif
     return id;
   }
 
@@ -1786,18 +1903,18 @@ namespace input {
             // Force the back button up
             gamepad.back_button_state = button_state_e::UP;
             state.buttonFlags &= ~platf::BACK;
-            platf::gamepad_update(platf_input, gamepad.id, state);
+            submit_gamepad_state(gamepad.id, state);
 
             // Press Home button
             state.buttonFlags |= platf::HOME;
-            platf::gamepad_update(platf_input, gamepad.id, state);
+            submit_gamepad_state(gamepad.id, state);
 
             // Sleep for a short time to allow the input to be detected
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
             // Release Home button
             state.buttonFlags &= ~platf::HOME;
-            platf::gamepad_update(platf_input, gamepad.id, state);
+            submit_gamepad_state(gamepad.id, state);
 
             gamepad.back_timeout_id = nullptr;
           };
@@ -1810,7 +1927,7 @@ namespace input {
       }
     }
 
-    platf::gamepad_update(platf_input, gamepad.id, gamepad_state);
+    submit_gamepad_state(gamepad.id, gamepad_state);
 
     gamepad.gamepad_state = gamepad_state;
   }
@@ -2401,6 +2518,9 @@ namespace input {
         gamepad.back_timeout_id = nullptr;
       }
       if (gamepad.id >= 0) {
+#ifdef _WIN32
+        host_controller_lock.stop_for(gamepad.id);
+#endif
         platf::gamepad_update(platf_input, gamepad.id, {});
         platf::gamepad_touch(
           platf_input,
@@ -2418,6 +2538,9 @@ namespace input {
    * @param input Retained stream input state to reset.
    */
   void reset_input_state(const std::shared_ptr<input_t> &input) {
+#ifdef _WIN32
+    input->controller_lock_eligible = false;
+#endif
     if (task_pool.cancel(input->mouse_left_button_timeout) && mouse_press[BUTTON_LEFT].expired()) {
       // The delayed button-up already cleared its owner, but the host still sees the press.
       mouse_press[BUTTON_LEFT] = input;
@@ -2525,6 +2648,9 @@ namespace input {
      * @brief Destroy the input subsystem deinitializer.
      */
     ~deinit_t() override {
+#ifdef _WIN32
+      host_controller_lock.stop(false);
+#endif
       retained_input_map_t inputs;
       {
         auto &state = retained_input_state();
@@ -2598,6 +2724,9 @@ namespace input {
         if (platf_input) {
           platf::virtualhid::get_input_context(platf_input).start_stream();
         }
+#ifdef _WIN32
+        input->controller_lock_eligible = config::input.controller_lock;
+#endif
         if (resumed) {
           rebind_input(input, mail);
         }

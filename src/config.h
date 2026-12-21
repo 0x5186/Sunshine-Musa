@@ -326,6 +326,8 @@ namespace config {
 
     bool high_resolution_scrolling;  ///< Enable high-resolution mouse-wheel events.
     bool native_pen_touch;  ///< Enable native pen and touch injection.
+    bool controller_lock = false;  ///< Opt-in experimental Windows desktop-to-controller mapping.
+    int controller_lock_mouse_gain = 1400;  ///< Right stick units per mouse pixel.
   };
 
   namespace flag {
