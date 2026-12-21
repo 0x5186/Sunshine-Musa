@@ -1,0 +1,39 @@
+---
+name: Controller Lock - Windows
+on:
+  push:
+    branches:
+      - controller-lock
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: controller-lock-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    name: Prepare local build version
+    runs-on: ubuntu-latest
+    outputs:
+      build_version: ${{ steps.version.outputs.build_version }}
+    steps:
+      - name: Generate date-based build version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          timestamp=$(date -u +%H%M%S)
+          version="$(date -u +%Y.%-m%d).$((10#$timestamp))"
+          echo "build_version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Build and test Windows
+    needs: version
+    uses: ./.github/workflows/ci-windows.yml
+    with:
+      publish_release: 'false'
+      release_commit: ${{ github.sha }}
+      release_version: ${{ needs.version.outputs.build_version }}
