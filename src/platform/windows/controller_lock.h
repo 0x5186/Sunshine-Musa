@@ -18,6 +18,7 @@
 #include <utility>
 
 #include "src/controller_lock.h"
+#include "src/controller_lock_toggle.h"
 #include "src/platform/common.h"
 
 namespace controller_lock {
@@ -43,11 +44,12 @@ namespace controller_lock {
         current = this;
         {
           std::lock_guard guard {mutex};
-          keys.fill(false);
+          toggle_state_t::key_array held {};
           // Let keys already held before activation release normally.
-          for (unsigned key = 0; key < initially_held.size(); ++key) {
-            initially_held[key] = (GetAsyncKeyState(static_cast<int>(key)) & 0x8000) != 0;
+          for (unsigned key = 0; key < held.size(); ++key) {
+            held[key] = (GetAsyncKeyState(static_cast<int>(key)) & 0x8000) != 0;
           }
+          toggler.begin(held);
           dx = dy = 0;
         }
         auto keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, keyboard_proc, GetModuleHandleW(nullptr), 0);
@@ -88,14 +90,13 @@ namespace controller_lock {
         worker.join();
       }
       std::lock_guard guard {mutex};
-      keys.fill(false);
-      initially_held.fill(false);
+      toggler.reset();
       dx = dy = 0;
     }
 
-    // A false result means the hooks failed, the user unlocked, or the input
-    // worker stalled. The caller must drop the local state immediately.
-    bool poll(local_input_t &out) {
+    // A false result means the hooks failed or the input worker stalled.
+    // While unlocked, hooks remain available only for the toggle shortcut.
+    bool poll(local_input_t &out, bool &locked) {
       if (!is_active()) {
         return false;
       }
@@ -105,6 +106,12 @@ namespace controller_lock {
       }
       heartbeat.store(GetTickCount64());
       out = {};
+      locked = toggler.is_locked();
+      if (!locked) {
+        dx = dy = 0;
+        return true;
+      }
+      const auto &keys = toggler.mapped_keys();
       out.up = keys['Z'];
       out.left = keys['Q'];
       out.down = keys['S'];
@@ -137,8 +144,7 @@ namespace controller_lock {
     std::atomic<bool> active {};
     std::atomic<ULONGLONG> heartbeat {};
     std::mutex mutex;
-    std::array<bool, 256> keys {};
-    std::array<bool, 256> initially_held {};
+    toggle_state_t toggler;
     int dx {}, dy {};
 
     bool is_active() {
@@ -151,19 +157,6 @@ namespace controller_lock {
         active.store(false);
         return false;
       }
-      return true;
-    }
-
-    // The caller holds mutex. True means swallow this desktop event.
-    bool key(unsigned vk, bool down) {
-      if (vk >= keys.size()) {
-        return false;
-      }
-      if (initially_held[vk]) {
-        if (!down) initially_held[vk] = false;
-        return false;
-      }
-      keys[vk] = down;
       return true;
     }
 
@@ -184,14 +177,11 @@ namespace controller_lock {
       {
         std::lock_guard guard {self->mutex};
         if (self->active.load()) {
-          consume = self->key(event.vkCode, down);
-          const bool ctrl = self->keys[VK_LCONTROL] || self->keys[VK_RCONTROL] ||
-                            self->initially_held[VK_LCONTROL] || self->initially_held[VK_RCONTROL];
-          const bool alt = self->keys[VK_LMENU] || self->keys[VK_RMENU] ||
-                           self->initially_held[VK_LMENU] || self->initially_held[VK_RMENU];
-          if (down && event.vkCode == 'M' && ctrl && alt) {
-            self->active.store(false);
-            consume = true;
+          const auto result = self->toggler.keyboard(event.vkCode, down);
+          consume = result.consumed;
+          if (result.lock_changed) {
+            // Clear previous mouse movement immediately when changing modes.
+            self->dx = self->dy = 0;
           }
         }
       }
@@ -213,6 +203,9 @@ namespace controller_lock {
         if (self->active.load()) {
           switch (message) {
             case WM_MOUSEMOVE: {
+              if (!self->toggler.is_locked()) {
+                break;
+              }
               POINT cursor {};
               if (GetCursorPos(&cursor)) {
                 // Screen-coordinate approximation; raw-input-aware games and
@@ -225,24 +218,24 @@ namespace controller_lock {
             }
             case WM_LBUTTONDOWN:
             case WM_LBUTTONUP:
-              consume = self->key(VK_LBUTTON, message == WM_LBUTTONDOWN);
+              consume = self->toggler.button(VK_LBUTTON, message == WM_LBUTTONDOWN);
               break;
             case WM_RBUTTONDOWN:
             case WM_RBUTTONUP:
-              consume = self->key(VK_RBUTTON, message == WM_RBUTTONDOWN);
+              consume = self->toggler.button(VK_RBUTTON, message == WM_RBUTTONDOWN);
               break;
             case WM_MBUTTONDOWN:
             case WM_MBUTTONUP:
-              consume = self->key(VK_MBUTTON, message == WM_MBUTTONDOWN);
+              consume = self->toggler.button(VK_MBUTTON, message == WM_MBUTTONDOWN);
               break;
             case WM_XBUTTONDOWN:
             case WM_XBUTTONUP:
-              consume = self->key(HIWORD(event.mouseData) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2,
+              consume = self->toggler.button(HIWORD(event.mouseData) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2,
                                   message == WM_XBUTTONDOWN);
               break;
             case WM_MOUSEWHEEL:
             case WM_MOUSEHWHEEL:
-              consume = true;
+              consume = self->toggler.is_locked();
               break;
           }
         }

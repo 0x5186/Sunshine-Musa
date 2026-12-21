@@ -1,4 +1,4 @@
-# Controller Lock — experimental Windows V1
+# Controller Lock — experimental Windows V2
 
 This opt-in feature converts ordinary host desktop input into the first
 streamed virtual gamepad while Sunshine has a live controller connection.
@@ -21,8 +21,9 @@ it does not create another gamepad or install a driver.
    (for example, Windows' game controller properties) to verify inputs from
    both devices on the same controller. Verify release and the emergency
    shortcut before trying any game.
-5. Press **Ctrl+Alt+M** at any time to restore desktop input. Start a new
-   stream to re-arm it. Ending a stream or freeing its controller also releases
+5. Press **Ctrl+Alt+M** to restore normal desktop input. Release the shortcut,
+   then press it again to lock without reconnecting. The touch controller keeps
+   working in both modes. Ending a stream or freeing its controller releases
    the mapping. Disable the option and restart Sunshine to opt out permanently.
 
 ## Default mapping (AZERTY)
@@ -47,23 +48,26 @@ per desktop pixel by default (range 50–10000).
 
 ## Limitations and safeguards
 
-- Controller Lock is off by default, Windows only, and attempts to arm only
-  once per connection when the primary controller exists. The first active
-  mapping owns local input; there is no multi-client routing yet.
+- Controller Lock is off by default, Windows only, and starts one capture session
+  per connection when the primary controller exists. The shortcut toggles the lock
+  while that capture session exists. The first capture session owns local input;
+  there is no multi-client routing yet.
 - Desktop hooks run on a dedicated message-loop thread. Sunshine's normal
   input worker sends the combined reports. If hook installation fails or
   the worker's heartbeat stalls, capture fails open. Already-held keys are
-  allowed to release normally. Injected input and secure desktop input are
+  allowed to release normally, including keys pressed while unlocked. Injected
+  input and secure desktop input are
   not intercepted. Normal session cleanup neutralizes local and remote state.
 - Low-level hooks affect the ordinary desktop input path and cannot promise
   that all Raw Input or exclusive-input applications stop seeing physical
   devices. Hook availability also depends on the interactive Windows desktop.
-  No anti-cheat compatibility or bypass is provided; use only where permitted.
+  This version is not a driver-level exclusive mode; it does not hide devices or
+  provide anti-cheat compatibility or bypass. Use only where permitted.
 - Mouse movement is an initial screen-coordinate approximation, not hardware
   Raw Input; cursor clipping and acceleration may affect it. Input is sampled
   every 8 ms; very short key taps can be missed. Unmapped ordinary desktop
   keys, clicks, and wheel events are consumed while locked.
-- Button bindings are fixed in this first version. Settings persist in
+- Button bindings are fixed in this version. Settings persist in
   Sunshine; synchronization with Moonlight's named profiles is not included.
-- The portable mapper has automated tests. The Windows capture and real
+- The portable mapper and toggle state machine have automated tests. The Windows capture and real
   session lifecycle still need a Windows build and hands-on validation.

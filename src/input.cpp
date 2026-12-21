@@ -211,6 +211,7 @@ namespace input {
     std::size_t generation {};
     platf::gamepad_state_t remote {};
     controller_lock::pad_state_t local {};
+    bool locked {};
 
     void stop(bool restore_remote) {
       ++generation;
@@ -218,6 +219,7 @@ namespace input {
       target = -1;
       capture.stop();
       local = {};
+      locked = false;
       if (restore_remote && old >= 0 && platf_input) {
         platf::gamepad_update(platf_input, old, remote);
       }
@@ -235,10 +237,16 @@ namespace input {
         return;
       }
       controller_lock::local_input_t snapshot;
-      if (!capture.poll(snapshot) || !task_pool.running()) {
+      bool next_locked = false;
+      if (!capture.poll(snapshot, next_locked) || !task_pool.running()) {
         stop(true);
         BOOST_LOG(info) << "Controller Lock released"sv;
         return;
+      }
+      if (next_locked != locked) {
+        locked = next_locked;
+        BOOST_LOG(info) << (locked ? "Controller Lock locked (Ctrl+Alt+M to unlock)"sv :
+                                     "Controller Lock unlocked (Ctrl+Alt+M to lock)"sv);
       }
       const auto next = controller_lock::map(snapshot, config::input.controller_lock_mouse_gain);
       if (next != local) {
@@ -265,8 +273,9 @@ namespace input {
       target = id;
       remote = state;
       local = {};
+      locked = true;
       const auto token = ++generation;
-      BOOST_LOG(info) << "Controller Lock active; press Ctrl+Alt+M to unlock"sv;
+      BOOST_LOG(info) << "Controller Lock active; press Ctrl+Alt+M to toggle"sv;
       task_pool.pushDelayed([this, token]() { poll(token); }, 8ms);
     }
   };
@@ -481,8 +490,8 @@ namespace input {
 
 #ifdef _WIN32
   void maybe_start_controller_lock(input_t &input, int client_index, const gamepad_t &gamepad) {
-    // At most one attempt per connection, on the primary controller. Unlocking
-    // manually will not re-arm on recurring arrival packets.
+    // At most one capture session per connection, on the primary controller.
+    // The hotkey controls its lock state without re-arming on arrival packets.
     if (client_index == 0 && gamepad.id >= 0 && input.controller_lock_eligible) {
       input.controller_lock_eligible = false;
       host_controller_lock.start(gamepad.id, gamepad.gamepad_state);

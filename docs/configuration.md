@@ -839,7 +839,8 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
             Windows only. Enable the experimental host keyboard and mouse to gamepad mapping.
             It activates once per new stream when a primary virtual controller is available
             and merges local AZERTY keyboard and mouse controls into that controller.
-            Press Ctrl+Alt+M to restore normal desktop input, or end the stream.
+            Press Ctrl+Alt+M to toggle between Controller Lock and normal desktop input without reconnecting.
+            Ending the stream always releases the lock.
             @warning{Low-level hooks cannot guarantee suppression of all Raw Input or exclusive-input applications.
             Test the unlock shortcut and controller behavior in a desktop gamepad tester before use.}
         </td>

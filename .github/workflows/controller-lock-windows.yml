@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - controller-lock
+      - controller-lock-v2
   workflow_dispatch:
 
 permissions:

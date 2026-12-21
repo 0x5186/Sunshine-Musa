@@ -195,7 +195,7 @@
     "controller": "Activer l'entrée manette",
     "controller_lock": "Controller Lock (expérimental)",
     "controller_lock_desc": "Convertit le clavier AZERTY et la souris de l'hôte en commandes de la première manette du stream. S'active à la connexion avec une manette.",
-    "controller_lock_warning": "Ctrl+Alt+M restaure le clavier et la souris. Termine le stream pour libérer le verrouillage. Teste d'abord dans un outil de manette sur le bureau ; certaines applications Raw Input peuvent encore recevoir les entrées clavier/souris.",
+    "controller_lock_warning": "Ctrl+Alt+M active ou désactive Controller Lock sans interrompre le stream. Termine le stream pour libérer le verrouillage. Teste d'abord dans un outil de manette sur le bureau ; certaines applications Raw Input peuvent encore recevoir les entrées clavier/souris.",
     "controller_lock_mouse_gain": "Sensibilité souris vers joystick",
     "controller_lock_mouse_gain_desc": "Unités du joystick droit par pixel de souris (50–10000 ; défaut : 1400).",
     "controller_desc": "Permet aux invités de contrôler le système hôte avec une manette",
