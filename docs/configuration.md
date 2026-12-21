@@ -830,6 +830,58 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     </tr>
 </table>
 
+### controller_lock
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Windows only. Enable the experimental host keyboard and mouse to gamepad mapping.
+            It activates once per new stream when a primary virtual controller is available
+            and merges local AZERTY keyboard and mouse controls into that controller.
+            Press Ctrl+Alt+M to restore normal desktop input, or end the stream.
+            @warning{Low-level hooks cannot guarantee suppression of all Raw Input or exclusive-input applications.
+            Test the unlock shortcut and controller behavior in a desktop gamepad tester before use.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            disabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            controller_lock = enabled
+            @endcode</td>
+    </tr>
+</table>
+
+### controller_lock_mouse_gain
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Windows only. Right-stick units per desktop mouse pixel in Controller Lock mode.
+            Higher values increase sensitivity. Valid values range from 50 to 10000.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            1400
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            controller_lock_mouse_gain = 1800
+            @endcode</td>
+    </tr>
+</table>
+
 ### keyboard
 
 <table>
